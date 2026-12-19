@@ -23,6 +23,32 @@ Run the synthetic multi-agent trace and cost benchmark:
 python3 -m otel_tool_meter.benchmark
 ```
 
+## Reconcile overlapping exports
+
+A collector sends the same span twice. A later batch reports a different token count for it. Which number should go in the cost report?
+
+```bash
+python -m otel_tool_meter.reconcile_example
+python -m otel_tool_meter.reconcile --strict batch-1.json batch-2.json
+```
+
+The first command generates both batches in a temporary directory. The second takes your own [OTLP JSON](https://opentelemetry.io/docs/specs/otlp/#json-protobuf-encoding) files. Reports contain aggregate counts and integer billionths of a dollar (nUSD). No raw attributes or identifiers appear in the report.
+
+| Example record | Cost counted (nUSD) |
+| --- | ---: |
+| Initial failure | 27,000 |
+| Failed retry | 72,000 |
+| Successful retry | 120,000 |
+| Original, repeat and conflicting correction | Excluded |
+| Budget stop before usage | No call |
+| **Known subtotal** | **219,000** |
+
+Summing the exported charge fields gives 801,000 nUSD. The extra 582,000 belongs to three rows for one disputed span. There is no way to tell which version is correct from these batches alone. The report sets `incomplete` to true. With `--strict`, the command exits 1 for unresolved rows, 2 for a bad file or envelope and 0 for a complete report.
+
+The reconciler groups by trace and span ID across all input files. It compares normalized model, usage, attempt, status and budget-stop fields before pricing. Attribute order and unrelated metadata do not affect the result. Repeated variants count as duplicates even inside a conflict. Malformed accounting fields share one invalid variant per identity. A conflicting variant excludes the entire identity, regardless of arrival order.
+
+The synthetic rate card comes from `monitor.py`. Unknown models stay unpriced. Both input and output usage are required. The optional local attribute `agent.retry.attempt` starts at zero. Without it, calls count as initial attempts. Status UNSET has its own bucket. An explicit successful retry says nothing about the outcome of the whole workflow. This in-memory check does not price cache discounts, infer retries, or reconcile invoices.
+
 ## Measured synthetic benchmark
 
 Executed on Python 3 inside Linux sandbox (`python3 -m otel_tool_meter.benchmark`, `1,000` attempted tool calls across `10` sessions):
