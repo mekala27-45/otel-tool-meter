@@ -28,7 +28,9 @@ window.addEventListener("load", () => {
         if (root.clientWidth !== width) return fail("viewport " + root.clientWidth);
         for (const call of calls) {
             if (!call.open) call.querySelector("summary").click();
-            if (!call.open || !call.querySelector("table").offsetWidth) return fail("disclosure " + width);
+            if (!call.open || !call.querySelector("table").checkVisibility()) {
+                return fail("expand " + width + " " + call.querySelector("summary").textContent);
+            }
         }
         const overflow = [...doc.querySelectorAll("th,td,summary")].find(
             el => el.scrollWidth > el.clientWidth + 1
@@ -36,8 +38,12 @@ window.addEventListener("load", () => {
         if (overflow) return fail(width + "px " + overflow.textContent);
         if (root.scrollWidth > width) return fail(width + "px page width " + root.scrollWidth);
         for (const call of calls) {
+            // A collapsed details element can retain its table's layout width.
+            const expandedHeight = call.offsetHeight;
             call.querySelector("summary").click();
-            if (call.open || call.querySelector("table").offsetWidth) return fail("disclosure " + width);
+            if (call.open || call.offsetHeight >= expandedHeight) {
+                return fail("collapse " + width + " " + call.querySelector("summary").textContent);
+            }
         }
         results.push(width);
     }
