@@ -49,6 +49,28 @@ The reconciler groups by trace and span ID across all input files. It compares n
 
 The synthetic rate card comes from `monitor.py`. Unknown models stay unpriced. Both input and output usage are required. The optional local attribute `agent.retry.attempt` starts at zero. Without it, calls count as initial attempts. Status UNSET has its own bucket. An explicit successful retry says nothing about the outcome of the whole workflow. This in-memory check does not price cache discounts, infer retries, or reconcile invoices.
 
+## Count model calls once in an agent trace
+
+An agent can report the same tokens as its child model calls. These spans have different IDs, so deduplicating by ID still charges twice. Use one reporting layer and select inference operations when the trace includes agent summaries.
+
+```bash
+python -m otel_tool_meter.agent_example
+python -m otel_tool_meter.reconcile --inference-only --strict trace.json
+```
+
+The first command recreates the [OpenTelemetry GenAI example by abhs50](https://github.com/open-telemetry/semantic-conventions-genai/pull/909) with synthetic IDs, the local `fast-small` rate and zero output tokens. The second reads your own OTLP JSON.
+
+| Selection | Priced spans | Input tokens | Synthetic cost (nUSD) |
+| --- | ---: | ---: | ---: |
+| All usage, including two agent summaries | 5 | 400 | 60,000 |
+| Inference only | 3 | 200 | 30,000 |
+
+The three calls consume 70, 50 and 80 tokens. The coordinator reports 150 and the specialist reports 50. Those summaries describe the same work.
+
+`--inference-only` prices `chat`, `generate_content`, `text_completion` and `realtime_inference` in `gen_ai.operation.name`. Other named operations with accounting fields, including `invoke_agent` and `fetch_response`, count as `outside_inference`. The token subtotals cover priced calls only. Missing operation names on usage records, malformed attributes and conflicting operations for one span remain unresolved. Budget stops stay separate.
+
+Use the default mode for this project's untyped tool exports. If both a gateway and an application record the same inference under different IDs, select one service before exporting. The filter cannot identify that overlap or reconstruct sampled-out calls.
+
 ## Measured synthetic benchmark
 
 Executed on Python 3 inside Linux sandbox (`python3 -m otel_tool_meter.benchmark`, `1,000` attempted tool calls across `10` sessions):
