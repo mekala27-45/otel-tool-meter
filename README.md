@@ -40,7 +40,13 @@ span = monitor.record_tool_call(
 assert "tool.args" not in span.attributes
 ```
 
-Run `python -m otel_tool_meter.capture_example` for a synthetic failure, a successful retry and a budget stop. It compares both modes using the same inputs and the OTLP exporter.
+Replay a synthetic search failure, a successful retry and a budget stop through both modes.
+
+```bash
+python -m otel_tool_meter.capture_example --html comparison.html
+```
+
+Open `comparison.html` offline. Expand **Budget stop** to see where the session ID appears in the default trace and exception. The report shows selected field names, presence and costs. It never copies argument or result values. The command requires a new filename and still prints JSON. Omit `--html comparison.html` for JSON alone.
 
 | Observed in the example | Redacted (default) | Metadata only |
 | --- | ---: | ---: |
