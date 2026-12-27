@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>What leaves the process? | otel-tool-meter</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f6f4ec;color:#102f29;font:16px/1.5 Arial,sans-serif}
+main{width:min(1140px,92%);margin:auto;padding-bottom:48px}
+header,footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+header{padding:23px 0 17px;border-bottom:2px solid}
+header b{font:bold 18px monospace;letter-spacing:-.65px}
+header b:before{content:"";display:inline-block;width:22px;height:16px;margin-right:9px;
+background:repeating-linear-gradient(112deg,#a53716 0 3px,transparent 3px 6px)}
+small,header span,h2{font:700 12px/1.4 monospace;letter-spacing:1.2px;text-transform:uppercase}
+.intro,.body{display:grid;grid-template-columns:1.22fr 1fr;gap:5%}
+.intro{align-items:center;padding:36px 0;border-bottom:1px solid #80958d}
+h1{margin:0;font:normal clamp(42px,5.2vw,74px)/1 Georgia,serif;letter-spacing:-.05em}
+p{max-width:57ch;margin:14px 0 0;color:#395149}
+figure{margin:0;padding:21px 26px;color:#faf9f2;background:#103b31}
+figure div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+figure strong{font:normal 68px/1.05 Georgia,serif;color:#dcf999}
+figure strong:first-child{color:#ffb698}
+figure span{flex:1;height:1px;background:#a2b7a8;position:relative;margin:0 13px}
+figure span:after{content:"";position:absolute;right:0;top:-4px;width:8px;height:8px;
+border:solid #a2b7a8;border-width:1px 1px 0 0;transform:rotate(45deg)}
+figcaption{border-bottom:1px solid #52776e;padding-bottom:9px;margin-bottom:7px;font-size:14px}
+.body{margin:28px 0 36px}
+section{min-width:0}
+h2{margin:0 0 13px;color:#8a3219}
+summary{cursor:pointer;padding:13px 4px;font-weight:600;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";float:right;font:22px/1 monospace}
+details[open] summary:after{content:"−"}
+summary:hover{background:#e4eadc}
+summary:focus-visible{outline:3px solid #aa431a;outline-offset:2px}
+summary small{margin-right:15px;color:#8a3219}
+details,section>table{border-top:1px solid #597369}
+details:last-of-type{border-bottom:1px solid #597369}
+table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:8px 7px;text-align:right;border-bottom:1px solid #d2d8cc;overflow-wrap:anywhere}
+th:first-child{text-align:left;width:44%}
+thead{background:#e5eadf;font-size:13px}
+tbody th{font-weight:normal}
+details tbody th{font:13px/1.4 monospace}
+details table{margin-bottom:13px}
+section>table tbody tr:last-child>*{font-weight:bold;border-top:2px solid #103b31}
+section p,footer{font-size:14px}
+footer{border-top:2px solid;padding:15px 0}
+code{overflow-wrap:anywhere}
+@media(max-width:840px){
+.intro,.body{grid-template-columns:100%;gap:24px}
+.intro{padding:24px 0}figure{padding:16px 20px}figure strong{font-size:52px}
+}
+@media(max-width:500px){
+th,td{padding:8px 4px}table,thead{font-size:12px}details tbody th{font-size:12px}
+th:first-child{width:40%}header{padding-top:14px}header span{font-size:11px}
+}
+</style>
+<main>
+<header><b>otel-tool-meter</b><span>OTLP JSON / Synthetic replay</span></header>
+<div class="intro">
+<div><h1>What leaves<br>the process?</h1>
+<p>One search fails, its retry succeeds and a third call hits the budget. Compare the same inputs with redaction and with content capture off.</p></div>
+<figure>
+<figcaption>Occurrences of three test markers in the export</figcaption>
+<div><strong>$before</strong><span aria-hidden="true"></span><strong>$after</strong></div>
+<div><small>Redacted</small><small>Metadata only</small></div>
+</figure>
+</div>
+<div class="body">
+<section>
+<h2>Inspect a call</h2>
+$calls
+<p>The table checks each field in the local JSON export. The exception is checked separately in memory.</p>
+</section>
+<section>
+<h2>Reconcile the cost</h2>
+$totals
+<p>The failed search still used tokens. The budget stop has a projected cost and no recorded usage. One nUSD is one billionth of a US dollar.</p>
+<p>The markers stand in for a session ID, a query and a result preview. This check covers those strings only. Tool, model and service labels remain visible.</p>
+</section>
+</div>
+<footer><b>Reproduce this report</b><code>python -m otel_tool_meter.capture_example --html comparison.html</code></footer>
+</main>
+</html>

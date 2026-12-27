@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 import math
+import re
 from typing import Any, Dict, List, Optional
 
 from .tracer import ToolSpan, build_redacted_span, new_trace_id, now_ns
@@ -60,7 +61,11 @@ class ToolCallMonitor:
         session_budget_usd: float = 0.25,
         loop_repeat_threshold: int = 3,
         pricing: Optional[Dict[str, tuple[float, float]]] = None,
+        capture_content: bool = True,
     ) -> None:
+        if type(capture_content) is not bool:
+            raise TypeError("capture_content must be a boolean")
+        self._capture_content = capture_content
         self.session_budget_usd = float(session_budget_usd)
         self.loop_repeat_threshold = max(2, int(loop_repeat_threshold))
         self.pricing = pricing or DEFAULT_PRICING_PER_1M
@@ -92,10 +97,35 @@ class ToolCallMonitor:
         arguments: Optional[Dict[str, Any]] = None,
         result_preview: str = "",
         enforce_budget: bool = True,
+        retry_attempt: Optional[int] = None,
     ) -> ToolSpan:
+        """Record one call. Use stable tool and model labels in both capture modes."""
+        if retry_attempt is not None and (
+            type(retry_attempt) is not int or not 0 <= retry_attempt < 2**63
+        ):
+            raise ValueError("retry_attempt must be a nonnegative int64")
+        if not self._capture_content:
+            if status not in ("OK", "ERROR"):
+                raise ValueError("Expected OK or ERROR without a status description")
+            if parent_span_id is not None and (
+                not isinstance(parent_span_id, str)
+                or not re.fullmatch(r"[0-9a-f]{16}", parent_span_id)
+                or parent_span_id == "0" * 16
+            ):
+                raise ValueError("Expected a nonzero 16-digit lowercase hex parent span ID")
+
         state = self._get_session(session_id)
         cost = estimate_cost_usd(model, input_tokens, output_tokens, self.pricing)
         projected = state.spent_usd + cost
+
+        attrs: Dict[str, Any] = {
+            "gen_ai.tool.name": tool_name,
+            "gen_ai.request.model": model,
+        }
+        if self._capture_content:
+            attrs["session.id"] = session_id
+        if retry_attempt is not None:
+            attrs["agent.retry.attempt"] = retry_attempt
 
         if enforce_budget and projected > self.session_budget_usd:
             err_span = build_redacted_span(
@@ -106,9 +136,7 @@ class ToolCallMonitor:
                 end_time_ns=now_ns(),
                 status="ERROR",
                 attributes={
-                    "session.id": session_id,
-                    "gen_ai.tool.name": tool_name,
-                    "gen_ai.request.model": model,
+                    **attrs,
                     "error.type": "budget_exceeded",
                     "budget.limit_usd": self.session_budget_usd,
                     "budget.projected_usd": round(projected, 6),
@@ -116,8 +144,9 @@ class ToolCallMonitor:
             )
             self.spans.append(err_span)
             state.errors += 1
+            label = f"Session {session_id}" if self._capture_content else "Session"
             raise BudgetExceededError(
-                f"Session {session_id} projected spend ${projected:.6f} exceeds ${self.session_budget_usd:.6f}"
+                f"{label} projected spend ${projected:.6f} exceeds ${self.session_budget_usd:.6f}"
             )
 
         # Consecutive identical tool loop detection.
@@ -133,18 +162,16 @@ class ToolCallMonitor:
 
         end_ns = now_ns()
         start_ns = end_ns - int(max(0.0, duration_ms) * 1_000_000)
-        attrs: Dict[str, Any] = {
-            "session.id": session_id,
-            "gen_ai.tool.name": tool_name,
-            "gen_ai.request.model": model,
+        attrs.update({
             "gen_ai.usage.input_tokens": input_tokens,
             "gen_ai.usage.output_tokens": output_tokens,
             "gen_ai.cost_usd": round(cost, 6),
             "tool.status": status,
             "tool.loop_warning": loop_flag,
-            "tool.args": arguments or {},
-            "tool.result_preview": result_preview,
-        }
+        })
+        if self._capture_content:
+            attrs["tool.args"] = arguments or {}
+            attrs["tool.result_preview"] = result_preview
         span = build_redacted_span(
             name=f"tool.{tool_name}",
             trace_id=state.trace_id,

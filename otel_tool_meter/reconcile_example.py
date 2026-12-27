@@ -12,12 +12,11 @@ def write_example(folder: Path):
     monitor = ToolCallMonitor(session_budget_usd=0.001)
 
     def call(model, inputs, outputs, attempt, status):
-        span = monitor.record_tool_call(
+        return monitor.record_tool_call(
             session_id="demo", tool_name="search", model=model,
             input_tokens=inputs, output_tokens=outputs, duration_ms=12, status=status,
+            retry_attempt=attempt,
         )
-        span.attributes["agent.retry.attempt"] = attempt
-        return span
 
     call("fast-small", 100, 20, 0, "ERROR")
     call("balanced-mid", 50, 10, 1, "ERROR")
