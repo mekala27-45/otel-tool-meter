@@ -23,6 +23,36 @@ Run the synthetic multi-agent trace and cost benchmark:
 python3 -m otel_tool_meter.benchmark
 ```
 
+## Trace a retry without keeping the conversation
+
+A support agent can put a customer's entire request in a search query or error preview. Pattern redaction catches recognizable secrets. It can still leave ordinary sentences intact. Use `capture_content=False` when only operational data belongs in the trace.
+
+```python
+from otel_tool_meter.monitor import ToolCallMonitor
+
+monitor = ToolCallMonitor(capture_content=False)
+span = monitor.record_tool_call(
+    session_id="case-01", tool_name="search", model="fast-small",
+    input_tokens=100, output_tokens=20, duration_ms=10,
+    arguments={"query": "Which delivery is delayed?"},
+    result_preview="Delivery moved to Friday", retry_attempt=1,
+)
+assert "tool.args" not in span.attributes
+```
+
+Run `python -m otel_tool_meter.capture_example` for a synthetic failure, a successful retry and a budget stop. It compares both modes using the same inputs and the OTLP exporter.
+
+| Observed in the example | Redacted (default) | Metadata only |
+| --- | ---: | ---: |
+| Occurrences of three synthetic text markers in OTLP | 7 | 0 |
+| Session label in the budget exception | Yes | No |
+| Priced calls / budget stops | 2 / 1 | 2 / 1 |
+| Failure / successful retry (nUSD) | 27,000 / 27,000 | 27,000 / 27,000 |
+
+Metadata-only mode omits arguments, previews and session IDs before storing spans. It keeps trace IDs for grouping. Session keys still exist in the monitor's memory for budgets and loop detection. Use stable, non-sensitive tool, model and service labels. Those labels remain visible. Supply `OK` or `ERROR` for status and a valid lowercase span ID for a parent. Adding attributes manually after recording bypasses these controls.
+
+Compatibility keeps the original redacted mode on by default. This is a local capture option. See [OpenTelemetry's GenAI content guidance](https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/README.md) for the broader opt-in convention.
+
 ## Reconcile overlapping exports
 
 A collector sends the same span twice. A later batch reports a different token count for it. Which number should go in the cost report?
