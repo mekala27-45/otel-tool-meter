@@ -17,6 +17,8 @@ INPUT = "gen_ai.usage.input_tokens"
 OUTPUT = "gen_ai.usage.output_tokens"
 ATTEMPT = "agent.retry.attempt"
 ERROR = "error.type"
+OPERATION = "gen_ai.operation.name"
+INFERENCE = {"chat", "generate_content", "text_completion", "realtime_inference"}
 FIELDS = {MODEL, INPUT, OUTPUT, ATTEMPT, ERROR}
 OUTCOMES = ("ordinary", "first_failure", "failed_retry", "successful_retry", "unset")
 REASONS = ("conflict", "invalid_fields", "missing_usage", "missing_model", "unpriced")
@@ -30,6 +32,7 @@ class Observation:
     attempt: int
     status: int
     blocked: bool
+    operation: str | None = None
 
 
 def _number(value):
@@ -52,7 +55,7 @@ def _string(value):
     return raw
 
 
-def _observe(span):
+def _observe(span, inference_only):
     fields = {}
     attrs = span.get("attributes", [])
     if not isinstance(attrs, list):
@@ -61,12 +64,15 @@ def _observe(span):
         if not isinstance(attr, dict) or not isinstance(attr.get("key"), str):
             raise ValueError
         key = attr["key"]
-        if key in FIELDS:
+        if key in FIELDS or (inference_only and key == OPERATION):
             if key in fields:
                 raise ValueError
             fields[key] = attr.get("value")
 
-    if not {MODEL, INPUT, OUTPUT}.intersection(fields):
+    operation = _string(fields[OPERATION]) if OPERATION in fields else None
+    if operation and operation != operation.strip():
+        raise ValueError
+    if operation not in INFERENCE and not {MODEL, INPUT, OUTPUT}.intersection(fields):
         return None
     status = span.get("status", {})
     if not isinstance(status, dict):
@@ -82,6 +88,7 @@ def _observe(span):
         code,
         code == 2 and fields.get(ERROR) == {"stringValue": "budget_exceeded"}
         and INPUT not in fields and OUTPUT not in fields,
+        operation,
     )
 
 
@@ -119,13 +126,16 @@ def _rates():
         yield model, tuple(map(int, converted))
 
 
-def reconcile(*exports: dict) -> dict:
+def reconcile(*exports: dict, inference_only: bool = False) -> dict:
     """Group by identity, quarantine conflicts, then price unambiguous usage."""
     variants = defaultdict(set)
     counts = Counter(observations=0, invalid_ids=0, duplicates=0,
                      unrelated=0, budget_stops=0, priced=0)
     costs = dict.fromkeys(OUTCOMES, 0)
     excluded = dict.fromkeys(REASONS, 0)
+    if inference_only:
+        counts.update(outside_inference=0, priced_input_tokens=0, priced_output_tokens=0)
+        excluded["missing_operation"] = 0
     rates = dict(_rates())
 
     for payload in exports:
@@ -138,13 +148,14 @@ def reconcile(*exports: dict) -> dict:
                         counts["invalid_ids"] += 1
                         continue
                     try:
-                        record = _observe(span)
+                        record = _observe(span, inference_only)
                     except ValueError:
                         record = "invalid"
                     if record in variants[key]:
                         counts["duplicates"] += 1
                     variants[key].add(record)
 
+    # Filter after grouping so an operation change cannot hide a conflicting export.
     for bucket in variants.values():
         if len(bucket) > 1:
             excluded["conflict"] += 1
@@ -156,6 +167,10 @@ def reconcile(*exports: dict) -> dict:
             excluded["invalid_fields"] += 1
         elif obs.blocked:
             counts["budget_stops"] += 1
+        elif inference_only and obs.operation is None:
+            excluded["missing_operation"] += 1
+        elif inference_only and obs.operation not in INFERENCE:
+            counts["outside_inference"] += 1
         elif obs.inputs is None or obs.outputs is None:
             excluded["missing_usage"] += 1
         elif obs.model is None:
@@ -164,6 +179,9 @@ def reconcile(*exports: dict) -> dict:
             excluded["unpriced"] += 1
         else:
             counts["priced"] += 1
+            if inference_only:
+                counts["priced_input_tokens"] += obs.inputs
+                counts["priced_output_tokens"] += obs.outputs
             in_rate, out_rate = rates[obs.model]
             costs[_outcome(obs)] += obs.inputs * in_rate + obs.outputs * out_rate
 
@@ -177,9 +195,12 @@ def main():
     parser.add_argument("files", nargs="+", type=Path)
     parser.add_argument("--strict", action="store_true",
                         help="Exit 1 if any costs are unresolved")
+    parser.add_argument("--inference-only", action="store_true",
+                        help="Price named GenAI inference operations from one reporting layer")
     args = parser.parse_args()
     try:
-        report = reconcile(*(json.loads(p.read_text(encoding="utf-8")) for p in args.files))
+        exports = (json.loads(p.read_text(encoding="utf-8")) for p in args.files)
+        report = reconcile(*exports, inference_only=args.inference_only)
     except (OSError, ValueError, RecursionError):
         parser.error("Cannot read OTLP JSON. Check file access and the export structure.")
     print(json.dumps(report, sort_keys=True, indent=2))
